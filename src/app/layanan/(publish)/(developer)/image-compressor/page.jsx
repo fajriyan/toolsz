@@ -160,14 +160,59 @@ const isHeicFile = (file) => {
 };
 
 const convertHeicToJpeg = async (file) => {
+   const images = [];
+
    try {
-      const heic2any = (await import("heic2any")).default;
-      const converted = await heic2any({
-         blob: file,
-         toType: "image/jpeg",
-         quality: 0.9,
+      // libheif-js membawa decoder HEVC (libde265) sendiri. heic2any lama
+      // gagal di banyak file iPhone dengan "ERR_LIBHEIF format not supported".
+      const ns = await import("libheif-js/wasm-bundle");
+      const mod = ns?.default ?? ns;
+      const libheif =
+         typeof mod === "function"
+            ? await mod()
+            : typeof mod?.then === "function"
+              ? await mod
+              : mod;
+
+      const decoder = new libheif.HeifDecoder();
+      const decoded = decoder.decode(new Uint8Array(await file.arrayBuffer()));
+      if (!decoded?.length) {
+         throw new Error("Format HEIC/HEIF tidak didukung.");
+      }
+      images.push(...decoded);
+
+      const image =
+         decoded.find((item) => item.is_primary?.()) || decoded[0];
+      const width = image.get_width();
+      const height = image.get_height();
+
+      const imageData = new ImageData(width, height);
+      await new Promise((resolve, reject) => {
+         image.display(imageData, (data) =>
+            data
+               ? resolve()
+               : reject(new Error("Gagal memproses HEIC/HEIF.")),
+         );
       });
-      const blob = Array.isArray(converted) ? converted[0] : converted;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas tidak tersedia di browser ini.");
+      ctx.putImageData(imageData, 0, 0);
+
+      const blob = await new Promise((resolve, reject) => {
+         canvas.toBlob(
+            (result) =>
+               result
+                  ? resolve(result)
+                  : reject(new Error("Gagal mengonversi HEIC/HEIF.")),
+            "image/jpeg",
+            0.9,
+         );
+      });
+
       return new File([blob], file.name.replace(/\.[^.]+$/, ".jpg"), {
          type: "image/jpeg",
       });
@@ -175,6 +220,8 @@ const convertHeicToJpeg = async (file) => {
       throw new Error(
          err?.message || "Gagal mengonversi HEIC/HEIF. Coba format lain.",
       );
+   } finally {
+      images.forEach((image) => image.free?.());
    }
 };
 
@@ -712,6 +759,7 @@ export default function ImageCompressorPage() {
    const onPickFiles = async (selectedFiles) => {
       const rawFiles = Array.from(selectedFiles || []);
       const validFiles = [];
+      let firstError = "";
       setError("");
 
       for (const item of rawFiles) {
@@ -722,7 +770,7 @@ export default function ImageCompressorPage() {
                validFiles.push(converted);
                continue;
             } catch (err) {
-               setError(err?.message || "Gagal mengonversi HEIC/HEIF.");
+               firstError = err?.message || "Gagal mengonversi HEIC/HEIF.";
                continue;
             }
          }
@@ -732,7 +780,7 @@ export default function ImageCompressorPage() {
       }
 
       if (validFiles.length === 0) {
-         if (!error) setError("File harus berupa gambar.");
+         setError(firstError || "File harus berupa gambar.");
          return;
       }
 
@@ -742,7 +790,7 @@ export default function ImageCompressorPage() {
       objectUrlsRef.current = { original: "" };
       clearResultUrls();
 
-      setError("");
+      setError(firstError);
       setResults([]);
       setFiles(
          validFiles.map((item) => ({
