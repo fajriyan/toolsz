@@ -2,9 +2,12 @@ import axios from "axios";
 import https from "https";
 import * as cheerio from "cheerio";
 
+const USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
+
 export async function POST(req) {
   try {
-    const { url: rawUrl, includeBackground = false } = await req.json(); // 🆕
+    const { url: rawUrl, includeBackground = false } = await req.json();
 
     if (!rawUrl)
       return Response.json(
@@ -12,7 +15,6 @@ export async function POST(req) {
         { status: 400 },
       );
 
-    // Normalisasi URL
     let url = rawUrl.trim();
     if (!/^https?:\/\//i.test(url)) url = "https://" + url;
 
@@ -22,20 +24,13 @@ export async function POST(req) {
       try {
         const res = await axios.get(target, {
           headers: {
-            "User-Agent":
-              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-
+            "User-Agent": USER_AGENT,
             Accept:
               "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8",
-
             "Accept-Language": "en-US,en;q=0.9,id;q=0.8",
-
             "Accept-Encoding": "gzip, deflate, br",
-
             Connection: "keep-alive",
-
             "Upgrade-Insecure-Requests": "1",
-
             "Cache-Control": "max-age=0",
           },
           httpsAgent,
@@ -43,55 +38,95 @@ export async function POST(req) {
           maxRedirects: 10,
         });
         if (res.data?.length < 200 && retries > 0) {
-          await new Promise((r) => setTimeout(r, 1000));
+          await new Promise((resolve) => setTimeout(resolve, 1000));
           return await fetchHTML(target, retries - 1);
         }
         return res.data;
-      } catch (e) {
+      } catch (error) {
         if (retries > 0) {
-          await new Promise((r) => setTimeout(r, 1000));
+          await new Promise((resolve) => setTimeout(resolve, 1000));
           return await fetchHTML(target, retries - 1);
         }
-        throw e;
+        throw error;
       }
     }
 
     const html = await fetchHTML(url);
     const $ = cheerio.load(html);
+    const found = [];
+
+    const addUrl = (value, base) => {
+      const src = (value || "").trim();
+      if (!src) return;
+      const normalized = normalizeUrl(src, base);
+      if (normalized) found.push(normalized);
+    };
+
+    const addSrcset = (value, base) => {
+      (value || "")
+        .split(",")
+        .forEach((part) => addUrl(part.trim().split(/\s+/)[0], base));
+    };
+
+    // Background CSS harus dibaca sebelum tag <style>/<link> dibuang.
+    if (includeBackground) {
+      const addBackgrounds = (css, base) => {
+        const clean = (css || "").replace(/\/\*[\s\S]*?\*\//g, "");
+        const declarations = clean.match(/background(?:-image)?\s*:[^;}]+/gi) || [];
+        // ponytail: var(--bg) tidak di-resolve; tambah resolver custom property bila diperlukan.
+        declarations.forEach((decl) => {
+          for (const match of decl.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/gi)) {
+            addUrl(match[2], base);
+          }
+        });
+      };
+
+      $("style").each((_, el) => addBackgrounds($(el).html(), url));
+      $("[style*='background']").each((_, el) =>
+        addBackgrounds($(el).attr("style"), url),
+      );
+
+      const sheets = $("link[rel~='stylesheet'][href]")
+        .map((_, el) => $(el).attr("href"))
+        .get()
+        .filter(Boolean)
+        .slice(0, 10); // ponytail: batasi 10 stylesheet; naikkan bila site punya lebih banyak.
+
+      await Promise.all(
+        sheets.map(async (href) => {
+          const sheetUrl = normalizeUrl(href, url);
+          if (!sheetUrl) return;
+          try {
+            const res = await axios.get(sheetUrl, {
+              responseType: "text",
+              httpsAgent,
+              timeout: 10000,
+              headers: { "User-Agent": USER_AGENT },
+            });
+            if (typeof res.data === "string") addBackgrounds(res.data, sheetUrl);
+          } catch {}
+        }),
+      );
+    }
+
+    const ogImage = $(
+      'meta[property="og:image"], meta[name="twitter:image"]',
+    ).attr("content");
+    if (ogImage) addUrl(ogImage, url);
 
     $("script, style, noscript, svg, iframe, template, meta, link").remove();
     $("[hidden], [aria-hidden='true'], [style*='display:none']").remove();
 
-    // Ambil gambar dari <img> dan data-src
-    const imgs = $("img")
-      .map((_, el) => $(el).attr("src") || $(el).attr("data-src"))
-      .get()
-      .filter(Boolean)
-      .filter((src) => !src.startsWith("data:image"))
-      .map((src) => normalizeUrl(src, url));
+    $("img").each((_, el) => {
+      const image = $(el);
+      ["src", "data-src", "data-original", "poster"].forEach((attr) =>
+        addUrl(image.attr(attr), url),
+      );
+      addSrcset(image.attr("srcset"), url);
+    });
+    $("source[srcset]").each((_, el) => addSrcset($(el).attr("srcset"), url));
 
-    // 🆕 Ambil background-image dari inline style
-    let bgImgs = [];
-    if (includeBackground) {
-      $("[style*='background']").each((_, el) => {
-        const style = $(el).attr("style") || "";
-        // const matches = style.match(/background(?:-image)?:\s*url\((['"]?)(.*?)\1\)/gi);
-        const matches = style.match(
-          /background(?:-image)?\s*:\s*[^;]*url\((['"]?)(.*?)\1\)/gi,
-        );
-        if (matches) {
-          matches.forEach((m) => {
-            const urlMatch = m.match(/url\((['"]?)(.*?)\1\)/i);
-            if (urlMatch && urlMatch[2]) {
-              bgImgs.push(normalizeUrl(urlMatch[2], url));
-            }
-          });
-        }
-      });
-    }
-
-    // Gabungkan dan hapus duplikat
-    const uniqueImgs = [...new Set([...imgs, ...bgImgs].filter(Boolean))];
+    const uniqueImgs = [...new Set(found)];
 
     return Response.json({
       url,
@@ -107,17 +142,12 @@ export async function POST(req) {
   }
 }
 
-// 🧩 helper buat URL absolut
 function normalizeUrl(src, base) {
+  if (/^(data|blob):/i.test(src)) return null;
+  if (src.startsWith("//")) return `https:${src}`;
   try {
-    if (src.startsWith("//")) return "https:" + src;
-    if (src.startsWith("/")) return new URL(src, base).toString();
-    if (!/^https?:\/\//i.test(src)) {
-      const u = new URL(base);
-      return `${u.origin}/${src}`;
-    }
-    return src;
+    return new URL(src, base).toString();
   } catch {
-    return src;
+    return null;
   }
 }
