@@ -349,10 +349,19 @@ const rawMenuService = [
       description: "Kompres gambar langsung di browser tanpa backend.",
       keywords: ["image", "compressor", "compress", "webp", "jpg"],
    },
-   {
-      href: "/layanan/pdf-image-extractor",
-      top: 0,
-      text: "PDF Image Extractor",
+    {
+       href: "/layanan/pdf-compressor",
+       top: 1,
+       text: "PDF Compressor",
+       category: "Developer Tools",
+       icon: PdfIcon,
+       description: "Kompres PDF 100% di browser. File tidak pernah diunggah atau disimpan.",
+       keywords: ["pdf", "compressor", "compress", "jpeg", "size"],
+    },
+    {
+       href: "/layanan/pdf-image-extractor",
+       top: 0,
+       text: "PDF Image Extractor",
       category: "Developer Tools",
       icon: ViewerIcon,
       description: "Ekstrak gambar tertanam dari file PDF langsung di browser.",

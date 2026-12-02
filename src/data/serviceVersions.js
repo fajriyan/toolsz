@@ -11,6 +11,7 @@ import flexPlaygroundVersion from "@/app/layanan/(publish)/(developer)/flex-play
 import gerbangLogikaVersion from "@/app/layanan/(publish)/(developer)/gerbang-logika/version";
 import gridPlaygroundVersion from "@/app/layanan/(publish)/(developer)/grid-playground/version";
 import imageCompressorVersion from "@/app/layanan/(publish)/(developer)/image-compressor/version";
+import pdfCompressorVersion from "@/app/layanan/(publish)/(developer)/pdf-compressor/version";
 import pdfImageExtractorVersion from "@/app/layanan/(publish)/(developer)/pdf-image-extractor/version";
 import jsonFormatterVersion from "@/app/layanan/(publish)/(developer)/json-formatter/version";
 import markdownConverterVersion from "@/app/layanan/(publish)/(developer)/markdown-converter/version";
@@ -67,8 +68,9 @@ export const serviceVersionRegistry = {
   "flex-playground": flexPlaygroundVersion,
   "gerbang-logika": gerbangLogikaVersion,
   "grid-playground": gridPlaygroundVersion,
-  "image-compressor": imageCompressorVersion,
-  "pdf-image-extractor": pdfImageExtractorVersion,
+   "image-compressor": imageCompressorVersion,
+   "pdf-compressor": pdfCompressorVersion,
+   "pdf-image-extractor": pdfImageExtractorVersion,
   "json-formatter": jsonFormatterVersion,
   "markdown-converter": markdownConverterVersion,
   "page-size-checker": pageSizeCheckerVersion,
