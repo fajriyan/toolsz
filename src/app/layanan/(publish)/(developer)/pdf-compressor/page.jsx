@@ -134,12 +134,30 @@ export default function PdfCompressorPage() {
    const [progress, setProgress] = useState("");
    const [error, setError] = useState("");
    const [results, setResults] = useState([]);
+   const [previewItem, setPreviewItem] = useState(null);
 
    const fileInputRef = useRef(null);
+   const dialogRef = useRef(null);
    const dragDepthRef = useRef(0);
+   const originalUrlsRef = useRef([]);
    const resultUrlsRef = useRef([]);
 
    const doneResults = results.filter((item) => item.status === "done");
+
+   const openPreview = (item) => {
+      setPreviewItem(item);
+      if (!dialogRef.current?.open) dialogRef.current?.showModal();
+   };
+
+   const closePreview = () => {
+      dialogRef.current?.close();
+      setPreviewItem(null);
+   };
+
+   const clearOriginalUrls = () => {
+      originalUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      originalUrlsRef.current = [];
+   };
 
    const clearResultUrls = () => {
       resultUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
@@ -155,10 +173,16 @@ export default function PdfCompressorPage() {
          return;
       }
 
+      closePreview();
+      clearOriginalUrls();
       clearResultUrls();
       setResults([]);
       setFiles(
-         validFiles.map((file) => ({ id: crypto.randomUUID(), file })),
+         validFiles.map((file) => {
+            const previewUrl = URL.createObjectURL(file);
+            originalUrlsRef.current.push(previewUrl);
+            return { id: crypto.randomUUID(), file, previewUrl };
+         }),
       );
    };
 
@@ -194,6 +218,7 @@ export default function PdfCompressorPage() {
 
       setIsCompressing(true);
       setError("");
+      closePreview();
       clearResultUrls();
       setResults(
          files.map((item) => ({
@@ -223,6 +248,7 @@ export default function PdfCompressorPage() {
                   blob: compressed.blob,
                   fileName: `${getBaseName(item.file.name)}-compressed.pdf`,
                   previewUrl,
+                  originalPreviewUrl: item.previewUrl,
                   originalSize: item.file.size,
                   compressedSize: compressed.blob.size,
                   pageCount: compressed.pageCount,
@@ -280,6 +306,8 @@ export default function PdfCompressorPage() {
    };
 
    const handleReset = () => {
+      closePreview();
+      clearOriginalUrls();
       clearResultUrls();
       setFiles([]);
       setResults([]);
@@ -462,8 +490,9 @@ export default function PdfCompressorPage() {
                      {results.map((item) => (
                         <div
                            key={item.id}
-                           className="flex items-center gap-3 rounded-xl border border-slate-200 p-3"
+                           className="rounded-xl border border-slate-200 p-3"
                         >
+                           <div className="flex items-center gap-3">
                            <div className="min-w-0 flex-1">
                               <p className="truncate text-sm font-medium text-slate-800">
                                  {item.sourceName}
@@ -482,20 +511,87 @@ export default function PdfCompressorPage() {
                            </div>
 
                            {item.status === "done" && (
-                              <button
-                                 type="button"
-                                 onClick={() => handleDownload(item)}
-                                 className="shrink-0 rounded-full border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700"
-                              >
-                                 Download
-                              </button>
+                              <div className="flex shrink-0 items-center gap-2">
+                                 <button
+                                    type="button"
+                                    onClick={() => openPreview(item)}
+                                    className="rounded-full bg-slate-900 px-3 py-1.5 text-xs font-medium text-white"
+                                 >
+                                    Preview
+                                 </button>
+                                 <button
+                                    type="button"
+                                    onClick={() => handleDownload(item)}
+                                    className="rounded-full border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700"
+                                 >
+                                    Download
+                                 </button>
+                              </div>
                            )}
+                           </div>
                         </div>
                      ))}
                   </div>
                )}
             </div>
          </div>
+
+         <dialog
+            ref={dialogRef}
+            onClose={() => setPreviewItem(null)}
+            onClick={(event) => {
+               if (event.target === event.currentTarget) closePreview();
+            }}
+            className="m-auto w-[min(1200px,95vw)] rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 [&::backdrop]:bg-slate-900/60"
+         >
+            {previewItem && (
+               <div>
+                  <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
+                     <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold">
+                           {previewItem.sourceName}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                           Bandingkan PDF sebelum dan sesudah kompresi.
+                        </p>
+                     </div>
+                     <button
+                        type="button"
+                        onClick={closePreview}
+                        className="shrink-0 rounded-full border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700"
+                     >
+                        Tutup
+                     </button>
+                  </div>
+
+                  <div className="grid gap-3 p-4 lg:grid-cols-2">
+                     <div className="overflow-hidden rounded-lg border border-slate-200">
+                        <div className="flex items-center justify-between bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">
+                           <span>Sebelum</span>
+                           <span>{formatBytes(previewItem.originalSize)}</span>
+                        </div>
+                        <iframe
+                           src={previewItem.originalPreviewUrl}
+                           title={`Sebelum: ${previewItem.sourceName}`}
+                           className="h-[55vh] w-full bg-white lg:h-[70vh]"
+                        />
+                     </div>
+
+                     <div className="overflow-hidden rounded-lg border border-slate-200">
+                        <div className="flex items-center justify-between bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">
+                           <span>Sesudah</span>
+                           <span>{formatBytes(previewItem.compressedSize)}</span>
+                        </div>
+                        <iframe
+                           src={previewItem.previewUrl}
+                           title={`Sesudah: ${previewItem.sourceName}`}
+                           className="h-[55vh] w-full bg-white lg:h-[70vh]"
+                        />
+                     </div>
+                  </div>
+               </div>
+            )}
+         </dialog>
       </div>
    );
 }
